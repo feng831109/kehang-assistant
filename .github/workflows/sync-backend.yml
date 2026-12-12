@@ -140,6 +140,7 @@ jobs:
               description=public('/greasyfork/current/description.md',100000).decode('utf-8')
               fingerprint={k:manifest[k] for k in ('version','distribution_version','source_sha256','sha256')}
               fingerprint['description_sha256']=sha(description.encode())
+              fingerprint['sync_format']=2
               old_manifest=blob('sync-manifest.json')
               unchanged=old_manifest is not None and json.loads(old_manifest)==fingerprint
               files={}
@@ -156,7 +157,8 @@ jobs:
                   dist=public('/greasyfork/current/script.user.js',4000000)
                   v=validate(source,dist,manifest,blob('kehang.user.js'))
                   description=re.sub(r'!\[([^\]]*)\]\(kehang-logo\.jpg\)',r'![\1](https://auth.kehang.vip/greasyfork/kehang-logo.png)',description)
-                  if '## 免责声明' not in description:
+                  description=re.sub(r'## 六、更新说明[\s\S]*?(?=\n## |\Z)', '## 六、更新说明\n\n官网版跟随官网更新源；脚本猫版通过脚本猫托管与同步。GitHub 保存官网版和分发版的公开源码与校验记录。请通过原安装渠道检查更新，只保留一个版本，避免重复运行。\n',description)
+                  if '免责声明' not in description:
                       description+='\n'+DISCLAIMER
                   readme=description+'\n## 发布与更新\n\n'+(
                       '[官网安装](https://auth.kehang.vip/install.user.js) · '
