@@ -3,5 +3,6 @@
   "distribution_version": "4.3.17.1",
   "source_sha256": "1dfe5d7d2c4348a66288c147c5489d12df80546fe797ea383bd05656598ad461",
   "sha256": "038b459549f117bdfc30d03c880e3edc5da3e6bd8eb2e364cd1d3cd2ec637f9c",
-  "description_sha256": "4e68846a70c2ede0dae00d9039bb5fb31d5c834447a56b1f4729d3ca34e7a074"
+  "description_sha256": "4e68846a70c2ede0dae00d9039bb5fb31d5c834447a56b1f4729d3ca34e7a074",
+  "sync_format": 2
 }
