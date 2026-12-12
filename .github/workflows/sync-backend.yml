@@ -1,0 +1,207 @@
+name: Sync Kehang backend release
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: kehang-backend-release-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'feng831109/kehang-assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify and sync public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          """Sync public Kehang artifacts; never execute fetched JavaScript or use server secrets."""
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+          
+          REPO = 'feng831109/kehang-assistant'
+          ORIGIN = 'https://auth.kehang.vip'
+          DISCLAIMER = '''## 免责声明
+          
+          本工具为独立开发的学习辅助工具，与超星、智慧树等平台不存在官方隶属或授权关系。请遵守学校、课程和平台规则，不得用于作弊、代学代考、伪造学习记录或绕过平台限制。题库及 AI 结果可能不准确，请自行核对；不承诺成绩、学分或课程通过。此声明不排除依法应承担的责任。
+          '''
+          
+          
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          
+          
+          def version(source):
+              found = re.search(r'^//\s*@version\s+(\d+(?:\.\d+){2,3})\s*$', source, re.M)
+              if not found:
+                  raise ValueError('missing numeric userscript version')
+              return found.group(1)
+          
+          
+          def numeric(v):
+              parts = tuple(map(int, v.split('.')))
+              return parts + (0,) * (4-len(parts))
+          
+          
+          def validate(source, dist, manifest, old):
+              text = source.decode('utf-8')
+              converted = dist.decode('utf-8')
+              if not 100000 <= len(source) <= 3000000 or not 100000 <= len(dist) <= 4000000:
+                  raise ValueError('unexpected script size')
+              v = version(text)
+              if v != manifest['version'] or sha(source) != manifest['source_sha256']:
+                  raise ValueError('source and distribution manifest do not match; retry next run')
+              if version(converted) != manifest['distribution_version'] or sha(dist) != manifest['sha256']:
+                  raise ValueError('distribution hash/version mismatch')
+              if not re.search(r'^//\s*@name\s+超星课程自动连播\s*$', text, re.M):
+                  raise ValueError('official script identity changed')
+              for body in (text, converted):
+                  if not re.search(r'^//\s*@namespace\s+local\.chaoxing\.autoplay\s*$', body, re.M):
+                      raise ValueError('userscript namespace changed')
+                  if re.search(r'sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', body):
+                      raise ValueError('possible embedded credential; manual review required')
+              if old:
+                  old_version = version(old.decode('utf-8'))
+                  if numeric(v) < numeric(old_version):
+                      raise ValueError('version rollback blocked')
+                  if v == old_version and source != old:
+                      raise ValueError('same version has changed source; publish a higher version')
+              with tempfile.TemporaryDirectory() as d:
+                  for name, data in [('official.js',source), ('distribution.js',dist)]:
+                      p = Path(d)/name
+                      p.write_bytes(data)
+                      subprocess.run(['node','--check',str(p)], check=True, capture_output=True)
+              return v
+          
+          
+          def public(path, limit):
+              url = ORIGIN + path
+              request = urllib.request.Request(url, headers={'User-Agent':'Kehang-Public-Release-Sync/1','Cache-Control':'no-cache'})
+              with urllib.request.urlopen(request, timeout=45) as response:
+                  if not response.url.startswith(ORIGIN+'/'):
+                      raise ValueError('unexpected public-source redirect')
+                  data = response.read(limit+1)
+              if len(data)>limit:
+                  raise ValueError('public artifact exceeds size limit')
+              return data
+          
+          
+          def main():
+              token = os.environ['GH_TOKEN']
+              if os.environ.get('GITHUB_REPOSITORY') != REPO:
+                  raise ValueError('workflow is restricted to the configured repository')
+              base = 'https://api.github.com/repos/' + REPO
+              def api(method, path, payload=None, missing=False):
+                  data = None if payload is None else json.dumps(payload).encode()
+                  request = urllib.request.Request(base+path, data=data, method=method, headers={
+                      'Authorization':'Bearer '+token, 'Accept':'application/vnd.github+json',
+                      'X-GitHub-Api-Version':'2022-11-28', 'User-Agent':'Kehang-Release-Sync',
+                      'Content-Type':'application/json'})
+                  try:
+                      with urllib.request.urlopen(request,timeout=45) as response:
+                          if not response.url.startswith(base+'/'):
+                              raise ValueError('unexpected GitHub API redirect')
+                          body=response.read()
+                          return json.loads(body) if body else None
+                  except urllib.error.HTTPError as error:
+                      if missing and error.code==404:
+                          return None
+                      raise RuntimeError('GitHub API '+method+' '+path+' failed: HTTP '+str(error.code)) from None
+              head=api('GET','/git/ref/heads/main')['object']['sha']
+              commit=api('GET','/git/commits/'+head)
+              tree=api('GET','/git/trees/'+commit['tree']['sha'])
+              if tree.get('truncated'):
+                  raise ValueError('repository tree was truncated')
+              entries={e['path']:e for e in tree['tree']}
+              def blob(name):
+                  e=entries.get(name)
+                  if not e:
+                      return None
+                  if e.get('type')!='blob':
+                      raise ValueError('expected normal file: '+name)
+                  item=api('GET','/git/blobs/'+e['sha'])
+                  if item['encoding']!='base64':
+                      raise ValueError('unexpected blob encoding')
+                  return base64.b64decode(item['content'])
+              manifest=json.loads(public('/greasyfork/current/manifest.json',20000))
+              description=public('/greasyfork/current/description.md',100000).decode('utf-8')
+              fingerprint={k:manifest[k] for k in ('version','distribution_version','source_sha256','sha256')}
+              fingerprint['description_sha256']=sha(description.encode())
+              old_manifest=blob('sync-manifest.json')
+              unchanged=old_manifest is not None and json.loads(old_manifest)==fingerprint
+              files={}
+              if unchanged:
+                  for filename, digest in [('kehang.user.js',manifest['source_sha256']),('kehang.scriptcat.user.js',manifest['sha256'])]:
+                      current=blob(filename)
+                      if current is None or sha(current)!=digest:
+                          raise ValueError('published repository file changed; manual review required')
+                  v=manifest['version']
+                  release_head=head
+                  print('UNCHANGED: public artifacts already match version '+v)
+              else:
+                  source=public('/install.user.js',3000000)
+                  dist=public('/greasyfork/current/script.user.js',4000000)
+                  v=validate(source,dist,manifest,blob('kehang.user.js'))
+                  description=re.sub(r'!\[([^\]]*)\]\(kehang-logo\.jpg\)',r'![\1](https://auth.kehang.vip/greasyfork/kehang-logo.png)',description)
+                  if '## 免责声明' not in description:
+                      description+='\n'+DISCLAIMER
+                  readme=description+'\n## 发布与更新\n\n'+(
+                      '[官网安装](https://auth.kehang.vip/install.user.js) · '
+                      '[脚本猫](https://scriptcat.org/zh-CN/script-show-page/9585) · '
+                      '[帮助](https://kehang.vip/help.html)\n\n'
+                      '本仓库每 15 分钟检查后台公开发布源；GitHub 调度可能延迟。'
+                      '官网版本为 '+v+'，脚本猫分发版本为 '+manifest['distribution_version']+'。'
+                      '校验失败保留上一版本，不读取后台账号、授权 KEY 或 AI 密钥。\n')
+                  files={'kehang.user.js':source,'kehang.scriptcat.user.js':dist,
+                         'README.md':readme.encode(),
+                         'SHA256SUMS.txt':(sha(source)+'  kehang.user.js\n'+sha(dist)+'  kehang.scriptcat.user.js\n').encode(),
+                         'sync-manifest.json':(json.dumps(fingerprint,ensure_ascii=False,indent=2)+'\n').encode()}
+                  changed=[]
+                  for name,data in files.items():
+                      git_hash=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+                      if entries.get(name,{}).get('sha')==git_hash:
+                          continue
+                      item=api('POST','/git/blobs',{'content':base64.b64encode(data).decode(),'encoding':'base64'})
+                      changed.append({'path':name,'mode':'100644','type':'blob','sha':item['sha']})
+                  if changed:
+                      new_tree=api('POST','/git/trees',{'base_tree':commit['tree']['sha'],'tree':changed})
+                      new_commit=api('POST','/git/commits',{'message':'Sync verified Kehang v'+v,'tree':new_tree['sha'],'parents':[head]})
+                      release_head=new_commit['sha']
+                      api('PATCH','/git/refs/heads/main',{'sha':release_head,'force':False})
+                      print('UPDATED: '+str(len(changed))+' public files for v'+v)
+                  else:
+                      release_head=head
+              tag='v'+v
+              release=api('GET','/releases/tags/'+tag,missing=True)
+              if release is None:
+                  tag_ref=api('GET','/git/ref/tags/'+tag,missing=True)
+                  if tag_ref is not None:
+                      raise ValueError('tag exists without a release; manual review required')
+                  notes='# 课航超星助手 '+tag+'\n\n自动同步后台已校验的公开版本。功能变更请查阅[帮助中心](https://kehang.vip/help.html)。\n\n'
+                  notes+='[官网安装](https://auth.kehang.vip/install.user.js) · [脚本猫](https://scriptcat.org/zh-CN/script-show-page/9585)\n\n'+DISCLAIMER
+                  api('POST','/releases',{'tag_name':tag,'target_commitish':release_head,'name':'课航超星助手 '+tag,'body':notes,'draft':False,'prerelease':False})
+                  print('RELEASED: '+tag)
+              else:
+                  print('RELEASE EXISTS: '+tag+'; preserved existing notes and tag')
+              summary=os.environ.get('GITHUB_STEP_SUMMARY')
+              if summary:
+                  with open(summary,'a') as f:
+                      f.write('## 课航同步结果\n\n后台版本：'+v+'\n\n源码及校验通过；未强制覆盖分支或既有标签。\n')
+          
+          
+          if __name__=='__main__':
+              main()
+          PYTHON
