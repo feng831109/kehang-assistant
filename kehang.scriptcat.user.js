@@ -5,7 +5,7 @@
 // @name:zh-TW   課航超星助手｜學習通·智慧樹等多平台｜影音連播·免費題庫·AI 免費體驗｜持續相容
 // @name:en      Kehang Chaoxing Assistant | Multi-Platform Autoplay, Free Question Banks & AI Trial
 // @namespace    local.chaoxing.autoplay
-// @version      4.3.18.1
+// @version      4.3.19.1
 // @antifeature  payment AI 辅助答题使用课航服务并按有效答案次数收费；连播、翻页、截图与免费题库查询可直接使用。
 // @antifeature  tracking 在线答题服务使用设备标识与版本进行授权和次数核对；题库查询会发送题干，AI 请求会发送题干、选项及必要截图，服务器记录访问 IP。
 // @author       feng831109
@@ -253,7 +253,7 @@
     return;
   document.documentElement.setAttribute(runtimeMarker, "");
 
-  const scriptVersion = "4.3.18.1";
+  const scriptVersion = "4.3.19.1";
   const publishedLicenseServer = "https://auth.kehang.vip";
   const licenseHome = ["", "https://sq.bioexps.com"].includes(
     publishedLicenseServer,
@@ -3626,65 +3626,442 @@
     draw();
     filter.focus();
   }
+  let diagnosticProvider = () => ({
+    settings: {
+      rate: GM_getValue("playback-rate", 2),
+      muted: GM_getValue("playback-muted", true),
+    },
+    state: {
+      enabled: false,
+      lease: "unknown",
+      phase: diagnosticEvents.at(-1)?.code || "runtime_event",
+    },
+    media: [...document.querySelectorAll("video,audio")]
+      .slice(0, 8)
+      .map((media) => ({
+        key: media,
+        kind: media.tagName === "AUDIO" ? "audio" : "video",
+        position: media.currentTime,
+        duration: media.duration,
+        rate: media.playbackRate,
+        paused: media.paused,
+        buffering: !media.paused && media.readyState < 3,
+        ageMs: 0,
+      })),
+  });
+
+  function diagnosticNumber(value, min, max, fallback = min) {
+    return typeof value === "number" && Number.isFinite(value)
+      ? Math.max(min, Math.min(max, value))
+      : fallback;
+  }
+
+  function diagnosticEnvironment() {
+    const ua = navigator.userAgent || "";
+    const browser =
+      /Edg\/(\d+)/.exec(ua) ||
+      /Firefox\/(\d+)/.exec(ua) ||
+      /Chrome\/(\d+)/.exec(ua);
+    const family = /Edg\//.test(ua)
+      ? "edge"
+      : /Firefox\//.test(ua)
+        ? "firefox"
+        : /Chrome\//.test(ua)
+          ? "chrome"
+          : "unknown";
+    const os = /Android/.test(ua)
+      ? "android"
+      : /iPhone|iPad/.test(ua)
+        ? "ios"
+        : /Windows/.test(ua)
+          ? "windows"
+          : /Macintosh/.test(ua)
+            ? "macos"
+            : /Linux/.test(ua)
+              ? "linux"
+              : "unknown";
+    const host = location.hostname;
+    const platform = /(^|\.)chaoxing\.com$/.test(host)
+      ? "chaoxing"
+      : /(^|\.)zhihuishu\.com$/.test(host)
+        ? "zhihuishu"
+        : /(^|\.)yuketang\.cn$/.test(host)
+          ? "yuketang"
+          : host === "hike-teaching-center.polymas.com"
+            ? "polymas"
+            : "unknown";
+    let channel = "unknown";
+    const info = typeof GM_info === "object" && GM_info ? GM_info : null;
+    for (const value of [info?.script?.downloadURL, info?.script?.updateURL]) {
+      if (typeof value !== "string") continue;
+      try {
+        const sourceHost = new URL(value).hostname;
+        if (["auth.kehang.vip", "sq.bioexps.com"].includes(sourceHost))
+          channel = "official";
+        else if (/(^|\.)greasyfork\.org$/.test(sourceHost))
+          channel = "greasyfork";
+        else if (/(^|\.)scriptcat\.org$/.test(sourceHost))
+          channel = "scriptcat";
+        else if (sourceHost === "raw.githubusercontent.com") channel = "github";
+      } catch {
+        /* Never export metadata URLs. */
+      }
+      if (channel !== "unknown") break;
+    }
+    return {
+      browser: family,
+      major: Math.round(diagnosticNumber(Number(browser?.[1]), 0, 999)),
+      os,
+      platform,
+      channel,
+    };
+  }
+
+  function diagnosticEventsSnapshot() {
+    return diagnosticEvents.slice(-50).map((value) => {
+      const event = value && typeof value === "object" ? value : {};
+      const code = Object.hasOwn(logMessages, event.code)
+        ? event.code
+        : "runtime_event";
+      const date = new Date(event.at);
+      const safe = {
+        code,
+        count: Math.round(diagnosticNumber(event.count, 1, 100000)),
+        at: Number.isFinite(date.getTime())
+          ? date.toISOString()
+          : new Date().toISOString(),
+      };
+      const status = event.http?.status;
+      if (Number.isInteger(status) && status >= 100 && status <= 599) {
+        safe.http = {
+          status,
+          code: answerErrorLog.has(event.http?.code)
+            ? event.http.code
+            : "service_error",
+        };
+      }
+      return safe;
+    });
+  }
+
+  function createDiagnosticSession(category = "other") {
+    const reference = crypto.randomUUID().replaceAll("-", "");
+    const report = {
+      schema: "kehang.diagnostic.v1",
+      reportId: "KH-" + reference.slice(0, 16).toUpperCase(),
+      createdAt: new Date().toISOString(),
+      version: scriptVersion,
+      category: ["playback", "quiz", "license", "update", "other"].includes(
+        category,
+      )
+        ? category
+        : "other",
+      environment: diagnosticEnvironment(),
+      settings: {},
+      state: {},
+      media: [],
+      events: diagnosticEventsSnapshot(),
+      samplingState: "not-started",
+      samples: [],
+    };
+    const ids = new Map();
+    const choice = (value, options, fallback) =>
+      options.includes(value) ? value : fallback;
+    const media = (raw) => {
+      if (!raw || raw.key == null || !["audio", "video"].includes(raw.kind))
+        return null;
+      if (!ids.has(raw.key)) {
+        if (ids.size >= 16) return null;
+        ids.set(raw.key, "m" + (ids.size + 1));
+      }
+      return {
+        id: ids.get(raw.key),
+        kind: raw.kind,
+        position: diagnosticNumber(raw.position, 0, 8640000),
+        duration:
+          typeof raw.duration === "number" && Number.isFinite(raw.duration)
+            ? diagnosticNumber(raw.duration, 0, 8640000)
+            : null,
+        rate: diagnosticNumber(raw.rate, 0, 16),
+        paused: raw.paused === true,
+        buffering: raw.buffering === true,
+        ageMs: Math.round(diagnosticNumber(raw.ageMs, 0, 3600000)),
+      };
+    };
+    const read = () => {
+      let raw;
+      try {
+        raw = diagnosticProvider() || {};
+      } catch {
+        raw = {};
+      }
+      const settings = raw.settings || {},
+        state = raw.state || {};
+      report.settings = {
+        rate: diagnosticNumber(settings.rate, 0.25, 16, 2),
+        muted: settings.muted !== false,
+        studyMode: choice(
+          settings.studyMode,
+          ["automatic", "video", "copy"],
+          "video",
+        ),
+        videoMode: choice(
+          settings.videoMode,
+          ["automatic", "video", "copy"],
+          "copy",
+        ),
+        optionMs: Math.round(
+          diagnosticNumber(settings.optionMs, 1000, 60000, 2000),
+        ),
+        questionMs: Math.round(
+          diagnosticNumber(settings.questionMs, 1000, 60000, 5000),
+        ),
+        submitMs: Math.round(
+          diagnosticNumber(settings.submitMs, 3000, 60000, 10000),
+        ),
+        autoSubmit: settings.autoSubmit === true,
+        minimumRate: Math.round(
+          diagnosticNumber(settings.minimumRate, 1, 100, 100),
+        ),
+      };
+      report.state = {
+        enabled: state.enabled === true,
+        lease: choice(state.lease, ["owned", "blocked", "unknown"], "unknown"),
+        phase: Object.hasOwn(logMessages, state.phase)
+          ? state.phase
+          : "runtime_event",
+      };
+      const values = Array.isArray(raw.media) ? raw.media : [];
+      const mapped = values.slice(0, 8).map(media).filter(Boolean);
+      return {
+        mapped,
+        active: media(
+          values.find((item) => item?.active === true) || values[0],
+        ),
+      };
+    };
+    report.media = read().mapped;
+    let interval = null,
+      onUpdate = () => {},
+      started = 0,
+      wallStarted = 0;
+    const update = () => {
+      try {
+        onUpdate(report);
+      } catch {
+        /* UI cannot affect the sampler. */
+      }
+    };
+    const stop = (reason = "stopped") => {
+      if (interval !== null) clearInterval(interval);
+      interval = null;
+      document.removeEventListener("visibilitychange", sample);
+      window.removeEventListener("pagehide", interrupted);
+      if (report.samplingState === "running") {
+        report.samplingState = reason;
+        report.events = diagnosticEventsSnapshot();
+      }
+      update();
+    };
+    const interrupted = () => stop("interrupted");
+    const sample = () => {
+      if (report.samplingState !== "running") return;
+      const elapsedMs = Math.round(
+        diagnosticNumber(performance.now() - started, 0, 86400000),
+      );
+      const wallMs = Math.max(
+        report.samples.at(-1)?.wallMs || 0,
+        Math.round(diagnosticNumber(Date.now() - wallStarted, 0, 86400000)),
+      );
+      const value = read();
+      report.media = value.mapped;
+      report.samples.push({
+        elapsedMs,
+        wallMs,
+        hidden: document.hidden === true,
+        media: value.active,
+      });
+      if (elapsedMs >= 60000 || wallMs >= 60000)
+        stop(Math.max(elapsedMs, wallMs) > 65000 ? "interrupted" : "complete");
+      else if (report.samples.length >= 121) stop("stopped");
+      else update();
+    };
+    return {
+      report,
+      reference,
+      start(callback = () => {}) {
+        if (report.samplingState === "running") return;
+        report.samples = [];
+        report.samplingState = "running";
+        started = performance.now();
+        wallStarted = Date.now();
+        onUpdate = callback;
+        interval = setInterval(sample, 1000);
+        document.addEventListener("visibilitychange", sample);
+        window.addEventListener("pagehide", interrupted, { once: true });
+        sample();
+      },
+      stop,
+      text() {
+        if (report.samplingState === "running")
+          throw new Error("请先停止采样，再预览或导出");
+        const text = JSON.stringify(report, null, 2);
+        if (new TextEncoder().encode(JSON.stringify(report)).length > 56000)
+          throw new Error("诊断包过大，请重新生成");
+        return text;
+      },
+    };
+  }
+
   function feedbackView(root) {
     if (root.querySelector("#kh-feedback")) return;
     const view = document.createElement("div");
     view.className = "settings";
     view.id = "kh-feedback";
     view.innerHTML =
-      '<h2>问题反馈</h2><p class="hint">请写操作步骤、预期与实际情况，勿填写 KEY、密码或题目。默认不附带诊断；勾选后仅提交事件数量。</p><label>类别<select id="kh-feedback-category"><option value="playback">播放</option><option value="quiz">答题</option><option value="license">授权与次数</option><option value="update">更新</option><option value="other">其他</option></select></label><label>描述<textarea id="kh-feedback-text" maxlength="1300" rows="5" style="width:100%"></textarea></label><label><input id="kh-feedback-diag" type="checkbox">附带统计诊断（可在下方预览）</label><pre id="kh-feedback-preview"></pre><button id="kh-feedback-send" type="button">发送反馈</button><button id="kh-feedback-history" class="secondary" type="button">查看我的反馈</button><button id="kh-feedback-close" class="secondary" type="button">关闭</button><p id="kh-feedback-state" role="status"></p><div id="kh-feedback-items"></div>';
+      '<h2>问题反馈与一键诊断</h2><p class="hint">先生成并预览诊断，再复制或下载发给客服。不含 KEY、设备编号、账号、课程标题、题目、答案、完整网址或请求内容。不会播放、暂停、跳转或答题。</p><label>类别<select id="kh-feedback-category"><option value="playback">播放</option><option value="quiz">答题</option><option value="license">授权与次数</option><option value="update">更新</option><option value="other">其他</option></select></label><button id="kh-feedback-generate" type="button">生成诊断</button><button id="kh-feedback-sample" type="button" class="secondary">只读采样 60 秒</button><button id="kh-feedback-stop" type="button" class="secondary" disabled>停止采样</button><p class="hint">采样会记录实际经过时间、页面是否隐藏、媒体进度和状态报告年龄。可切出标签页，电脑休眠、缓冲、平台暂停和报告陈旧需分别分析；不保证后台播放。</p><pre id="kh-feedback-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto"></pre><button id="kh-feedback-copy" type="button" class="secondary" disabled>复制诊断</button><button id="kh-feedback-download" type="button" class="secondary" disabled>下载诊断 JSON</button><label>描述：操作步骤、预期和实际情况<textarea id="kh-feedback-text" maxlength="1300" rows="4" style="width:100%"></textarea></label><p class="hint">勿填写密码、KEY、API 密钥或题目。在线反馈需次数码授权，不扣答题次数；未授权或断网也能下载诊断，通过官网反馈时提供给客服。诊断仅在勾选且点击发送后上传。</p><label><input id="kh-feedback-diag" type="checkbox">附带预览中的诊断</label><button id="kh-feedback-send" type="button">发送反馈</button><button id="kh-feedback-history" class="secondary" type="button">查看我的反馈</button><button id="kh-feedback-close" class="secondary" type="button">关闭</button><p id="kh-feedback-state" role="status"></p><div id="kh-feedback-items"></div>';
     const get = (id) => view.querySelector("#kh-feedback-" + id);
-    const stats = {
-      eventCount: diagnosticEvents.length,
-      errorCount: diagnosticEvents.filter((e) => e.level === "error").length,
+    let session = null,
+      reference = crypto.randomUUID().replaceAll("-", ""),
+      pending = false;
+    const draw = () => {
+      const running = session?.report.samplingState === "running";
+      for (const id of ["copy", "download"])
+        get(id).disabled = !session || running;
+      get("generate").disabled = running || pending;
+      get("sample").disabled = running || pending;
+      get("stop").disabled = !running;
+      if (running)
+        get("preview").textContent =
+          session.report.reportId +
+          " · 只读采样中 " +
+          Math.round((session.report.samples.at(-1)?.wallMs || 0) / 1000) +
+          "/60 秒；停止后可预览导出。";
+      else if (session) {
+        try {
+          get("preview").textContent = session.text();
+        } catch (e) {
+          get("state").textContent = e.message;
+        }
+      }
     };
-    get("diag").onchange = () =>
-      (get("preview").textContent = get("diag").checked
-        ? JSON.stringify(stats, null, 2)
-        : "");
-    let reference = crypto.randomUUID().replaceAll("-", "");
+    get("generate").onclick = () => {
+      session?.stop();
+      session = createDiagnosticSession(get("category").value);
+      draw();
+    };
+    get("sample").onclick = () => {
+      session?.stop();
+      session = createDiagnosticSession(get("category").value);
+      session.start(draw);
+    };
+    get("stop").onclick = () => session?.stop();
+    get("copy").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(session.text());
+        get("state").textContent = "诊断已复制，请连同操作步骤发给客服。";
+      } catch {
+        get("state").textContent =
+          "复制未成功，请下载诊断 JSON，或从预览区手动复制。";
+      }
+    };
+    get("download").onclick = () => {
+      try {
+        const url = URL.createObjectURL(
+          new Blob([session.text()], { type: "application/json" }),
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = session.report.reportId + ".json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (e) {
+        get("state").textContent = e.message;
+      }
+    };
     get("send").onclick = async () => {
-      const send = get("send");
-      send.disabled = true;
+      if (pending) return;
+      pending = true;
+      get("send").disabled = true;
+      draw();
       try {
         const description = get("text").value.trim();
         if (description.length < 6)
           throw new Error("请至少填写6个字的问题描述");
-        const result = await assistantRequest("feedback", {
-          reference,
-          category: get("category").value,
-          description,
-          ...(get("diag").checked ? { diagnostics: stats } : {}),
-        });
-        get("state").textContent = "反馈已提交，编号 " + result.id;
+        const credentials = paidBalance();
+        if (!credentials?.key)
+          throw new Error(
+            "在线反馈需要次数码授权；请先生成并下载诊断，联系官网客服。",
+          );
+        const attachment = get("diag").checked
+          ? session
+            ? JSON.parse(session.text())
+            : null
+          : null;
+        if (get("diag").checked && !attachment)
+          throw new Error("请先生成并预览诊断");
+        const result = await assistantRequest(
+          "feedback",
+          {
+            reference,
+            category: get("category").value,
+            description,
+            ...(attachment ? { diagnostics: attachment } : {}),
+          },
+          null,
+          credentials,
+        );
+        if (!view.isConnected) return;
+        get("state").textContent =
+          "反馈已提交，编号 " +
+          result.id +
+          (attachment ? "；诊断 " + attachment.reportId : "");
         reference = crypto.randomUUID().replaceAll("-", "");
         get("text").value = "";
       } catch (e) {
-        get("state").textContent = e.message;
+        if (view.isConnected) get("state").textContent = e.message;
       } finally {
-        send.disabled = false;
+        pending = false;
+        get("send").disabled = false;
+        draw();
       }
     };
     get("history").onclick = async () => {
       try {
-        const result = await assistantRequest("feedback/list");
+        const result = await assistantRequest(
+          "feedback/list",
+          {},
+          null,
+          paidBalance(),
+        );
+        if (!view.isConnected) return;
         get("items").replaceChildren();
-        for (const f of result.items) {
+        for (const feedback of result.items) {
           const item = document.createElement("p");
-          item.textContent =
-            f.state +
-            " · " +
-            f.description +
-            "\n回复：" +
-            (f.reply || "等待处理");
           item.style.whiteSpace = "pre-wrap";
+          item.textContent =
+            "编号 " +
+            feedback.id +
+            " · " +
+            feedback.state +
+            "\n" +
+            feedback.description +
+            "\n回复：" +
+            (feedback.reply || "等待处理");
           get("items").append(item);
         }
       } catch (e) {
-        get("state").textContent = e.message;
+        if (view.isConnected) get("state").textContent = e.message;
       }
     };
-    get("close").onclick = () => view.remove();
+    const close = () => {
+      session?.stop();
+      view.remove();
+    };
+    get("close").onclick = close;
+    view.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
     root.append(view);
   }
 
@@ -19973,7 +20350,7 @@
             <summary>更多</summary>
             <div class="actions">
               <button id="manual-workbench" type="button" class="secondary">答案工作台</button>
-              <button id="panel-feedback" type="button" class="secondary">问题反馈</button>
+              <button id="panel-feedback" type="button" class="secondary">反馈与诊断</button>
               <button id="panel-agreement" type="button" class="secondary">用户协议</button>
             </div>
           </details>
@@ -20532,41 +20909,10 @@
         }
       });
       renderUpdate();
-      get("diagnostic-export").addEventListener("click", () => {
-        const saved = savedQuizCheckpoint();
-        const report = {
-          version: scriptVersion,
-          at: new Date().toISOString(),
-          enabled,
-          runIntent,
-          executor: executorOwned(),
-          chapterMode: studyMode,
-          quizAutoSubmit,
-          quizMinimumRate,
-          videoMode: videoQuizMode,
-          mutePlayback,
-          rate: playbackRate,
-          settingsScope:
-            courseSetting("playback-muted", true) === mutePlayback &&
-            GM_getValue("course-overrides-enabled-" + COURSE_ID, false)
-              ? "course"
-              : "global",
-          checkpointStage: saved?.stage || null,
-          submissionPhase: saved?.submissionPhase || null,
-          apiUsage: GM_getValue("api-usage-v1", {}),
-          events: logSnapshot(),
-        };
-        const url = URL.createObjectURL(
-          new Blob([JSON.stringify(report, null, 2)], {
-            type: "application/json",
-          }),
-        );
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "chaoxing-diagnostic-" + scriptVersion + ".json";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      });
+      get("diagnostic-export").addEventListener("click", () =>
+        feedbackView(root),
+      );
+
       const showTrial = (message = "") => {
         setText(get("trial-state"), message || freeAiStatusText(trialStatus));
         get("trial-consent").checked = freeAiConsent();
@@ -21923,6 +22269,48 @@
     }
     rescanPage();
   });
+  diagnosticProvider = () => {
+    const holder = GM_getValue(leaseKey, null);
+    const timing = quizTiming();
+    return {
+      settings: {
+        rate: playbackRate,
+        muted: mutePlayback,
+        studyMode,
+        videoMode: videoQuizMode,
+        optionMs: timing.option,
+        questionMs: timing.question,
+        submitMs: timing.submit,
+        autoSubmit: quizAutoSubmit,
+        minimumRate: quizMinimumRate,
+      },
+      state: {
+        enabled,
+        lease:
+          holder?.expires > Date.now()
+            ? holder.owner === leaseOwner
+              ? "owned"
+              : "blocked"
+            : "unknown",
+        phase: diagnosticEvents.at(-1)?.code || "runtime_event",
+      },
+      media: [...remoteVideos.entries()]
+        .filter(([, value]) => ["audio", "video"].includes(value.kind))
+        .sort(([a], [b]) => Number(b === active) - Number(a === active))
+        .slice(0, 8)
+        .map(([key, value]) => ({
+          key,
+          active: key === active,
+          kind: value.kind,
+          position: value.currentTime,
+          duration: value.duration,
+          rate: value.actualPlaybackRate,
+          paused: value.paused,
+          buffering: value.buffering,
+          ageMs: Date.now() - value.seen,
+        })),
+    };
+  };
   setInterval(() => {
     if (enabled && localFeaturesAllowed() && executorOwned())
       handleVideoQuestions();

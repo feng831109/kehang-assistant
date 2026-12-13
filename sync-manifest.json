@@ -1,8 +1,8 @@
 {
-  "version": "4.3.18",
-  "distribution_version": "4.3.18.1",
-  "source_sha256": "84e52ce2c86d62493f0fe80ead93c7bb5bf2ee05af469d8a0255b0bef1011ddf",
-  "sha256": "a3c2847891147bf7f6c77a543a4237531420b9d8cf5bbc84866680639e36720b",
-  "description_sha256": "4e68846a70c2ede0dae00d9039bb5fb31d5c834447a56b1f4729d3ca34e7a074",
+  "version": "4.3.19",
+  "distribution_version": "4.3.19.1",
+  "source_sha256": "6786ac1abe8002d1f520be2664d4dab2d4e82eebdefba759c1ff8079ab00362b",
+  "sha256": "13dd647b2aded51d3748d7584553c18dd26f289197ae16bf51107a28f02d46f4",
+  "description_sha256": "cc7b609d149328b8cda9a8a1cc901710f1abb42c292b8743d2ec6b4d8974e67e",
   "sync_format": 2
 }
