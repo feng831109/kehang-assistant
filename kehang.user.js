@@ -5,7 +5,7 @@
 // @name:zh-TW   課航超星助手｜學習通·智慧樹等多平台｜影音連播·免費題庫·AI 免費體驗｜持續相容
 // @name:en      Kehang Chaoxing Assistant | Multi-Platform Autoplay, Free Question Banks & AI Trial
 // @namespace    local.chaoxing.autoplay
-// @version      4.3.17
+// @version      4.3.18
 // @description  支持超星学习通、智慧树等课程平台。题库查不到时可用免费 AI 补题，启用后首次使用自动开通。持续适配更多平台，跟进课程页面和播放器更新。
 // @description:zh-CN 支持超星学习通、智慧树等课程平台。题库查不到时可用免费 AI 补题，启用后首次使用自动开通。持续适配更多平台，跟进课程页面和播放器更新。
 // @description:zh-TW 支援超星學習通、智慧樹等課程平台。題庫找不到答案時可使用免費 AI，啟用後首次使用即自動開通。持續支援更多平台，跟進課程頁面與播放器更新。
@@ -166,7 +166,7 @@
   if (!GM_getValue || !GM_setValue || document.documentElement.hasAttribute(runtimeMarker)) return;
   document.documentElement.setAttribute(runtimeMarker, '');
 
-  const scriptVersion = '4.3.17';
+  const scriptVersion = '4.3.18';
   const publishedLicenseServer = "https://auth.kehang.vip";
   const licenseHome = ['', 'https://sq.bioexps.com'].includes(publishedLicenseServer) ? 'https://auth.kehang.vip' : publishedLicenseServer;
   const helpHome = 'https://kehang.vip/help.html';
@@ -2379,6 +2379,7 @@
   const videoAutomationAllowed = () => localFeaturesAllowed() && executorOwned();
   let videoQuizMode = 'video';
   let videoQuizGeneration = 0;
+  let videoQuizTiming = null;
   let videoQuizRequest = null;
 
   function videoQuizAction(box, pattern) {
@@ -2570,12 +2571,37 @@
       const answer = answers[0];
       if (choiceAnswerProblem(descriptor, answer)) { notify('uncertain'); return; }
       const keys = answer.choices;
+      const timing = videoQuizTiming || quizTiming();
+      let expectedSelection = selectedBefore;
+      const unchanged = () => stillCurrent() && selection() === expectedSelection &&
+        options.every(option => option.control.isConnected && option.label.isConnected &&
+          visible(option.label) && !unavailable(option.control));
+      // Use the same pacing as chapter practice. Revalidate after every short wait:
+      // stop, navigation, a replaced control, or a user's edit cancels pending clicks.
+      const waitForAction = async milliseconds => {
+        const until = performance.now() + milliseconds;
+        while (performance.now() < until) {
+          if (!unchanged()) return false;
+          await pause(Math.min(250, Math.ceil(until - performance.now())));
+        }
+        return unchanged();
+      };
+      notify('selecting');
+      if (!await waitForAction(timing.question)) return;
+      let clicked = false;
       for (const option of options) {
-        if (!stillCurrent() || !option.control.isConnected || !visible(option.label)) return;
         const desired = keys.includes(option.key);
-        if (option.selected() !== desired && visible(option.clickTarget)) option.clickTarget.click();
+        if (option.selected() === desired) continue;
+        if (clicked && !await waitForAction(timing.option)) return;
+        if (!unchanged() || !visible(option.clickTarget) || unavailable(option.clickTarget)) return;
+        option.clickTarget.click();
+        expectedSelection = selection();
+        clicked = true;
+        if (option.selected() !== desired) { notify('unmatched'); return; }
       }
-      if (!stillCurrent() || options.some(option => option.selected() !== keys.includes(option.key))) { notify('unmatched'); return; }
+      notify('before-submit');
+      if (!await waitForAction(timing.submit)) return;
+      if (!unchanged() || options.some(option => option.selected() !== keys.includes(option.key))) { notify('unmatched'); return; }
       beginVideoSubmission(question, attempt, null);
       notify('submitted');
       question.submit.click();
@@ -5583,7 +5609,7 @@
   function playbackConfig() {
     const owned = executorOwned();
     return { type: 'CONFIG', enabled: enabled && owned, consentAccepted: localFeaturesAllowed(),
-      studyMode, videoQuizMode, videoQuizGeneration, playbackRate, mutePlayback,
+      studyMode, videoQuizMode, videoQuizGeneration, videoQuizTiming: quizTiming(), playbackRate, mutePlayback,
       lease: owned ? { key: leaseKey, owner: leaseOwner, expires: GM_getValue(leaseKey, null)?.expires || 0 } : null };
   }
 
@@ -6627,7 +6653,7 @@
         refreshAfterVideoRollback(data, video);
         return;
       }
-      const messages = { capturing: '正在截取视频多选题…', requesting: '视频多选题截图正在请求 AI 作答…',
+      const messages = { selecting: '视频弹题正在按设置间隔填写…', 'before-submit': '视频弹题填写已核对，按设置等待提交…', capturing: '正在截取视频多选题…', requesting: '视频多选题截图正在请求 AI 作答…',
         submitted: '视频弹题已提交，正在等待反馈', retrying: '平台判错，已换一个选项提交',
         closed: '视频弹题已关闭，继续当前视频', unmatched: '无法确认题目或选项，请手动处理视频弹题',
         'no-options': '没有识别到两项可用的视频弹题选项，请手动处理',
@@ -6672,6 +6698,7 @@
       mutePlayback = data.mutePlayback !== false;
       playbackRate = normalizePlaybackRate(data.playbackRate);
       for (const video of localVideos.values()) applyVideoPlaybackRate(video);
+      videoQuizTiming = quizTiming(data.videoQuizTiming || {});
       changeVideoQuizConfig(['automatic', 'copy'].includes(data.videoQuizMode) ? data.videoQuizMode : 'video', Number(data.videoQuizGeneration) || 0);
       if (!enabled) cancelVideoQuestion();
       return;
@@ -7386,11 +7413,11 @@
             </label>
             </div>
             <p class="hint">同意协议后，首次打开课程默认开启连播。点击「停止连播」会记住当前课程的选择。有声播放被浏览器拦截时，请手动启动播放器。</p>
-            <details id="quiz-timing"><summary>章节测验操作间隔</summary>
-            <label>章节测验：每次选项操作间隔（秒）<input id="quiz-option-seconds" type="number" min="1" max="60" step="1"></label>
-            <label>章节测验：每题开始前等待（秒）<input id="quiz-question-seconds" type="number" min="1" max="60" step="1"></label>
-            <label>章节测验：提交前等待（秒）<input id="quiz-submit-seconds" type="number" min="3" max="60" step="1"></label>
-            <p class="hint">章节测验默认每次操作2秒、每题开始前5秒、提交前10秒，下一次填写生效。视频弹题使用独立反馈计时，不受这三个数值控制。降低连续操作频率不保证免于平台验证；遇到验证码暂停并由你手动验证。</p>
+            <details id="quiz-timing"><summary>答题操作间隔（章节练习与视频弹题）</summary>
+            <label>答题：每次选项操作间隔（秒）<input id="quiz-option-seconds" type="number" min="1" max="60" step="1"></label>
+            <label>答题：每题开始前等待（秒）<input id="quiz-question-seconds" type="number" min="1" max="60" step="1"></label>
+            <label>答题：提交前等待（秒）<input id="quiz-submit-seconds" type="number" min="3" max="60" step="1"></label>
+            <p class="hint">章节练习和允许辅助的视频弹题共用间隔：默认每次操作2秒、每题开始前5秒、提交前10秒，下一次填写生效。提交后的反馈等待独立计时。降低连续操作频率不保证免于平台验证；遇到验证码暂停并由你手动验证。</p>
             </details>
             <label>每页播放范围
               <select id="playback-scope">

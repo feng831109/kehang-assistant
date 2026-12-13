@@ -95,4 +95,4 @@ AI 由课航后台统一配置，扣次按以下规则执行。
 
 [官网安装](https://auth.kehang.vip/install.user.js) · [脚本猫](https://scriptcat.org/zh-CN/script-show-page/9585) · [帮助](https://kehang.vip/help.html)
 
-本仓库每 15 分钟检查后台公开发布源；GitHub 调度可能延迟。官网版本为 4.3.17，脚本猫分发版本为 4.3.17.1。校验失败保留上一版本，不读取后台账号、授权 KEY 或 AI 密钥。
+本仓库每 15 分钟检查后台公开发布源；GitHub 调度可能延迟。官网版本为 4.3.18，脚本猫分发版本为 4.3.18.1。校验失败保留上一版本，不读取后台账号、授权 KEY 或 AI 密钥。
