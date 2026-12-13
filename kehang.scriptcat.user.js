@@ -5,7 +5,7 @@
 // @name:zh-TW   課航超星助手｜學習通·智慧樹等多平台｜影音連播·免費題庫·AI 免費體驗｜持續相容
 // @name:en      Kehang Chaoxing Assistant | Multi-Platform Autoplay, Free Question Banks & AI Trial
 // @namespace    local.chaoxing.autoplay
-// @version      4.3.19.1
+// @version      4.4.0.1
 // @antifeature  payment AI 辅助答题使用课航服务并按有效答案次数收费；连播、翻页、截图与免费题库查询可直接使用。
 // @antifeature  tracking 在线答题服务使用设备标识与版本进行授权和次数核对；题库查询会发送题干，AI 请求会发送题干、选项及必要截图，服务器记录访问 IP。
 // @author       feng831109
@@ -141,6 +141,8 @@
       "course-license-v1",
       "license-device-id-v1",
       "kehang-service-info",
+      "kehang-simple-consent-v1",
+      "kehang-feedback-history-v1",
       "kehang-prefer-fanya",
       "kehang-panel-collapsed",
       "kehang-settings-section",
@@ -253,7 +255,7 @@
     return;
   document.documentElement.setAttribute(runtimeMarker, "");
 
-  const scriptVersion = "4.3.19.1";
+  const scriptVersion = "4.4.0.1";
   const publishedLicenseServer = "https://auth.kehang.vip";
   const licenseHome = ["", "https://sq.bioexps.com"].includes(
     publishedLicenseServer,
@@ -778,14 +780,16 @@
 
   const AGREEMENT_VERSION = "2026-12-11-v2";
   const AGREEMENT_KEY = "kehang-agreement-v1";
-  const agreed = () => GM_getValue(AGREEMENT_KEY, "") === AGREEMENT_VERSION;
+  const agreed = () =>
+    GM_getValue(AGREEMENT_KEY, "") === AGREEMENT_VERSION &&
+    GM_getValue("kehang-simple-consent-v1", false) === true;
   let assistantInfo = null;
   let renderAssistant = () => {};
   const savedTrial = () => GM_getValue("kehang-trial-v1", null);
   const paidBalance = () =>
     controllerPage ? savedLicense : GM_getValue(licenseStorageKey, null);
   const freeAiConsent = () =>
-    GM_getValue("kehang-trial-consent-v1", false) === true;
+    GM_getValue("kehang-trial-consent-v1", true) === true;
   const trialSelected = () => {
     const preference = GM_getValue("kehang-trial-selected-v1", null);
     return (
@@ -1236,18 +1240,24 @@
     view.id = "kh-consent";
     view.className = "settings";
     view.innerHTML =
-      '<h2>课航超星助手用户协议</h2><p>连播、翻页和截图可直接使用。请遵守平台和课程规定，遇到平台验证时按页面提示处理。</p><p>使用 AI 时，课航后台和所选服务商会处理当前题干、选项及必要截图。每道新生成且校验通过的答案扣 1 次。失败和不确定答案不扣，同一题同一批次重试可取回已生成答案。请核对 AI 答案。</p><p><a href="https://kehang.vip/agreement.html" target="_blank" rel="noopener noreferrer">阅读完整用户协议、免责声明与隐私说明 ↗</a></p><label><input id="kh-consent-check" type="checkbox">我已阅读并同意协议</label><button id="kh-consent-accept" disabled type="button">同意并继续</button> <button id="kh-consent-cancel" type="button" class="secondary">暂不启用</button>';
+      '<h2>课航超星助手用户协议</h2><p>连播、翻页和截图可直接使用。请遵守平台和课程规定，遇到平台验证时按页面提示处理。</p><p>使用 AI 时，课航后台和所选服务商会处理当前题干、选项及必要截图。每道新生成且校验通过的答案扣 1 次。失败和不确定答案不扣，同一题同一批次重试可取回已生成答案。请核对 AI 答案。</p><p><a href="https://kehang.vip/agreement.html" target="_blank" rel="noopener noreferrer">阅读完整用户协议、免责声明与隐私说明 ↗</a></p><p>默认2倍速、静音，并在课程允许辅助的练习中自动使用 AI。免费体验按后台规则开通；不会自动从免费体验切到付费余额。</p><label><input id="kh-consent-ai" type="checkbox">允许 AI 处理练习题干与选项</label><label><input id="kh-consent-check" type="checkbox">我已阅读并同意协议</label><button id="kh-consent-accept" disabled type="button">同意并继续</button> <button id="kh-consent-cancel" type="button" class="secondary">暂不启用</button>';
+    view.querySelector("#kh-consent-ai").checked = freeAiConsent();
     const recipient = document.createElement("p");
     recipient.textContent = assistantInfo
       ? "当前AI服务商：" +
         assistantInfo.providerLabel +
         "；仅启用AI时发送题目资料。"
-      : "添加次数码后可在「答题与题库」查看当前服务商。";
+      : "AI由课航后台统一提供，免费次数与服务状态可在「AI与次数」查看。";
     view.querySelector("label").before(recipient);
     view.querySelector("#kh-consent-check").addEventListener("change", (e) => {
       view.querySelector("#kh-consent-accept").disabled = !e.target.checked;
     });
     view.querySelector("#kh-consent-accept").addEventListener("click", () => {
+      GM_setValue(
+        "kehang-trial-consent-v1",
+        view.querySelector("#kh-consent-ai").checked,
+      );
+      GM_setValue("kehang-simple-consent-v1", true);
       GM_setValue(AGREEMENT_KEY, AGREEMENT_VERSION);
       view.remove();
       done();
@@ -2611,6 +2621,7 @@
       </details>`;
     root.append(panel);
     const get = (id) => panel.querySelector("#" + id);
+    get("review-ai").checked = freeAiConsent();
     const onlineOption = get("review-icodef");
     const sharedOption = get("review-kehang");
     const onlineNote = get("review-online-note");
@@ -3053,6 +3064,7 @@
       directoryBounds.right <= window.innerWidth * 0.6
     )
       host.dataset.dock = "right";
+    installControlStyles(root.host);
     diagnosticRoot = root;
     const get = (id) => root.getElementById(id);
     get("platform-version").textContent = "v" + scriptVersion;
@@ -3913,156 +3925,292 @@
     };
   }
 
+  function feedbackRequest(route, payload) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: "POST",
+        url: serverEndpoint(licenseServerAddress(), "plugin-feedback/" + route),
+        anonymous: true,
+        redirect: "error",
+        timeout: 15000,
+        headers: { "Content-Type": "application/json" },
+        data: JSON.stringify(payload),
+        onload(response) {
+          let value;
+          try {
+            value = JSON.parse(response.responseText);
+          } catch {
+            reject(new Error("服务暂未响应，请稍后重试，或保存反馈文件。"));
+            return;
+          }
+          if (response.status >= 200 && response.status < 300 && value.ok)
+            resolve(value);
+          else
+            reject(
+              new Error(
+                response.status === 429
+                  ? "提交较频繁，请稍后重试。也可保存反馈文件。"
+                  : "提交未成功，请稍后重试，或保存反馈文件。",
+              ),
+            );
+        },
+        onerror() {
+          reject(new Error("网络连接失败，内容已保留。请重试或保存反馈文件。"));
+        },
+        ontimeout() {
+          reject(new Error("提交等待超时，内容已保留。可以安全重试。"));
+        },
+      });
+    });
+  }
+
+  function feedbackHistory() {
+    const value = GM_getValue("kehang-feedback-history-v1", []);
+    return Array.isArray(value)
+      ? value
+          .filter(
+            (item) =>
+              /^[a-f0-9]{32}$/.test(item?.reference) &&
+              /^[a-f0-9]{64}$/.test(item?.secret),
+          )
+          .slice(-10)
+          .map((item) => ({ reference: item.reference, secret: item.secret }))
+      : [];
+  }
+
   function feedbackView(root) {
-    if (root.querySelector("#kh-feedback")) return;
+    if (root.querySelector("#kh-feedback")) {
+      root.querySelector("#kh-feedback-text")?.focus();
+      return;
+    }
+    const previousFocus = root.activeElement;
     const view = document.createElement("div");
     view.className = "settings";
     view.id = "kh-feedback";
+    view.setAttribute("role", "dialog");
+    view.setAttribute("aria-labelledby", "kh-feedback-title");
     view.innerHTML =
-      '<h2>问题反馈与一键诊断</h2><p class="hint">先生成并预览诊断，再复制或下载发给客服。不含 KEY、设备编号、账号、课程标题、题目、答案、完整网址或请求内容。不会播放、暂停、跳转或答题。</p><label>类别<select id="kh-feedback-category"><option value="playback">播放</option><option value="quiz">答题</option><option value="license">授权与次数</option><option value="update">更新</option><option value="other">其他</option></select></label><button id="kh-feedback-generate" type="button">生成诊断</button><button id="kh-feedback-sample" type="button" class="secondary">只读采样 60 秒</button><button id="kh-feedback-stop" type="button" class="secondary" disabled>停止采样</button><p class="hint">采样会记录实际经过时间、页面是否隐藏、媒体进度和状态报告年龄。可切出标签页，电脑休眠、缓冲、平台暂停和报告陈旧需分别分析；不保证后台播放。</p><pre id="kh-feedback-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto"></pre><button id="kh-feedback-copy" type="button" class="secondary" disabled>复制诊断</button><button id="kh-feedback-download" type="button" class="secondary" disabled>下载诊断 JSON</button><label>描述：操作步骤、预期和实际情况<textarea id="kh-feedback-text" maxlength="1300" rows="4" style="width:100%"></textarea></label><p class="hint">勿填写密码、KEY、API 密钥或题目。在线反馈需次数码授权，不扣答题次数；未授权或断网也能下载诊断，通过官网反馈时提供给客服。诊断仅在勾选且点击发送后上传。</p><label><input id="kh-feedback-diag" type="checkbox">附带预览中的诊断</label><button id="kh-feedback-send" type="button">发送反馈</button><button id="kh-feedback-history" class="secondary" type="button">查看我的反馈</button><button id="kh-feedback-close" class="secondary" type="button">关闭</button><p id="kh-feedback-state" role="status"></p><div id="kh-feedback-items"></div>';
+      '<div class="kh-feedback-header"><h2 id="kh-feedback-title">遇到问题</h2><button id="kh-feedback-close" type="button" aria-label="关闭反馈">×</button></div><p class="hint">告诉我们发生了什么，我们来帮你排查。免费提交，不消耗 AI 次数。</p><label>哪里遇到问题？<select id="kh-feedback-category"><option value="playback">视频播放或翻页</option><option value="quiz">题库或自动答题</option><option value="license">AI 次数或次数码</option><option value="update">安装或更新</option><option value="other">其他问题</option></select></label><label>请简单描述一下<textarea id="kh-feedback-text" maxlength="1300" rows="4" placeholder="例如：切到其他标签页后，视频进度没有继续走。"></textarea></label><label><input id="kh-feedback-diag" type="checkbox" checked>附带运行信息，帮助定位问题</label><p class="hint">不含账号密码、KEY、设备编号或题目。自己填写的描述请勿包含这些信息。</p><div id="kh-feedback-playback"><button id="kh-feedback-sample" class="secondary" type="button">检查播放情况（约1分钟）</button><button id="kh-feedback-stop" class="secondary" type="button" hidden>结束检查</button><p id="kh-feedback-sample-state" class="hint" role="status">播放异常时可选；检查不会控制播放器。</p></div><button id="kh-feedback-send" type="button">提交问题</button><p id="kh-feedback-state" role="status" aria-live="polite"></p><button id="kh-feedback-history" class="secondary" type="button">查看处理进度</button><details id="kh-feedback-more"><summary>保存反馈文件 / 查看详情</summary><p class="hint">网络不通时，保存文件发给客服。查看详情不需要理解技术内容。</p><div class="kh-feedback-tools"><button id="kh-feedback-download" class="secondary" type="button">保存反馈文件</button><button id="kh-feedback-copy" class="secondary" type="button">复制运行信息</button></div><pre id="kh-feedback-preview"></pre></details><div id="kh-feedback-items"></div>';
     const get = (id) => view.querySelector("#kh-feedback-" + id);
-    let session = null,
-      reference = crypto.randomUUID().replaceAll("-", ""),
+    let session = createDiagnosticSession("playback"),
       pending = false;
+    let reference = crypto.randomUUID().replaceAll("-", ""),
+      secret =
+        crypto.randomUUID().replaceAll("-", "") +
+        crypto.randomUUID().replaceAll("-", "");
+    let retryPayload = null;
     const draw = () => {
-      const running = session?.report.samplingState === "running";
-      for (const id of ["copy", "download"])
-        get(id).disabled = !session || running;
-      get("generate").disabled = running || pending;
-      get("sample").disabled = running || pending;
-      get("stop").disabled = !running;
+      const running = session.report.samplingState === "running";
+      get("stop").hidden = !running;
+      get("sample").hidden = running;
+      get("playback").hidden = get("category").value !== "playback" && !running;
+      for (const id of [
+        "category",
+        "text",
+        "diag",
+        "sample",
+        "copy",
+        "download",
+      ])
+        get(id).disabled =
+          pending || (["copy", "download"].includes(id) && running);
+      get("send").disabled = pending || running;
+      get("send").textContent = pending
+        ? "正在提交…"
+        : retryPayload
+          ? "重试提交"
+          : "提交问题";
       if (running)
-        get("preview").textContent =
-          session.report.reportId +
-          " · 只读采样中 " +
-          Math.round((session.report.samples.at(-1)?.wallMs || 0) / 1000) +
-          "/60 秒；停止后可预览导出。";
-      else if (session) {
+        get("sample-state").textContent =
+          "检查中 " +
+          Math.min(
+            60,
+            Math.round((session.report.samples.at(-1)?.wallMs || 0) / 1000),
+          ) +
+          "/60 秒。可以切到其他标签页，结束后回来。";
+      else if (session.report.samplingState === "not-started")
+        get("sample-state").textContent =
+          "播放异常时可选；检查不会控制播放器。";
+      else if (session.report.samplingState !== "not-started")
+        get("sample-state").textContent =
+          session.report.samplingState === "interrupted"
+            ? "检查有中断，已保留记录。可直接提交给我们判断。"
+            : "检查记录已准备好，提交问题时会一并附带。";
+      if (get("more").open && !running) {
         try {
           get("preview").textContent = session.text();
-        } catch (e) {
-          get("state").textContent = e.message;
+        } catch (error) {
+          get("state").textContent = error.message;
         }
       }
     };
-    get("generate").onclick = () => {
-      session?.stop();
+    const edited = () => {
+      if (retryPayload) {
+        reference = crypto.randomUUID().replaceAll("-", "");
+        secret =
+          crypto.randomUUID().replaceAll("-", "") +
+          crypto.randomUUID().replaceAll("-", "");
+      }
+      retryPayload = null;
+    };
+    const refresh = () => {
+      edited();
+      session.stop();
       session = createDiagnosticSession(get("category").value);
       draw();
     };
+    get("category").onchange = refresh;
+    get("text").oninput = () => {
+      edited();
+      draw();
+    };
+    get("diag").onchange = () => {
+      edited();
+      draw();
+    };
+    get("more").ontoggle = draw;
     get("sample").onclick = () => {
-      session?.stop();
-      session = createDiagnosticSession(get("category").value);
+      refresh();
       session.start(draw);
     };
-    get("stop").onclick = () => session?.stop();
+    get("stop").onclick = () => session.stop();
     get("copy").onclick = async () => {
       try {
         await navigator.clipboard.writeText(session.text());
-        get("state").textContent = "诊断已复制，请连同操作步骤发给客服。";
+        get("state").textContent = "运行信息已复制，可以发给客服。";
       } catch {
-        get("state").textContent =
-          "复制未成功，请下载诊断 JSON，或从预览区手动复制。";
+        get("state").textContent = "未能复制，请使用「保存反馈文件」。";
       }
     };
     get("download").onclick = () => {
       try {
+        const report = JSON.parse(session.text());
+        const text = JSON.stringify(
+          {
+            diagnostic: report,
+            description: get("text").value.trim().slice(0, 1300),
+          },
+          null,
+          2,
+        );
         const url = URL.createObjectURL(
-          new Blob([session.text()], { type: "application/json" }),
+          new Blob([text], { type: "application/json" }),
         );
         const link = document.createElement("a");
         link.href = url;
-        link.download = session.report.reportId + ".json";
+        link.download = report.reportId + ".json";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch (e) {
-        get("state").textContent = e.message;
+        get("state").textContent =
+          "文件已准备下载，请发给客服；描述内容请先自行检查。";
+      } catch (error) {
+        get("state").textContent = error.message;
       }
     };
     get("send").onclick = async () => {
-      if (pending) return;
+      if (pending || session.report.samplingState === "running") return;
+      const description = get("text").value.trim();
+      if ([...description].length < 5) {
+        get("state").textContent = "请再描述具体一点，至少填写5个字。";
+        get("text").focus();
+        return;
+      }
       pending = true;
-      get("send").disabled = true;
       draw();
       try {
-        const description = get("text").value.trim();
-        if (description.length < 6)
-          throw new Error("请至少填写6个字的问题描述");
-        const credentials = paidBalance();
-        if (!credentials?.key)
-          throw new Error(
-            "在线反馈需要次数码授权；请先生成并下载诊断，联系官网客服。",
-          );
-        const attachment = get("diag").checked
-          ? session
-            ? JSON.parse(session.text())
-            : null
-          : null;
-        if (get("diag").checked && !attachment)
-          throw new Error("请先生成并预览诊断");
-        const result = await assistantRequest(
-          "feedback",
-          {
+        if (!retryPayload) {
+          if (session.report.samplingState === "not-started")
+            session = createDiagnosticSession(get("category").value);
+          retryPayload = {
             reference,
+            secret,
             category: get("category").value,
             description,
-            ...(attachment ? { diagnostics: attachment } : {}),
-          },
-          null,
-          credentials,
+            clientVersion: scriptVersion,
+            ...(get("diag").checked
+              ? { diagnostics: JSON.parse(session.text()) }
+              : {}),
+          };
+        }
+        const result = await feedbackRequest("submit", retryPayload);
+        const history = feedbackHistory().filter(
+          (item) => item.reference !== reference,
         );
-        if (!view.isConnected) return;
-        get("state").textContent =
-          "反馈已提交，编号 " +
-          result.id +
-          (attachment ? "；诊断 " + attachment.reportId : "");
+        history.push({ reference, secret });
+        let historySaved = true;
+        try {
+          await GM_setValue("kehang-feedback-history-v1", history.slice(-10));
+        } catch {
+          historySaved = false;
+        }
+        if (view.isConnected) {
+          get("state").textContent =
+            "问题已收到，编号 " +
+            result.id.slice(0, 8).toUpperCase() +
+            (historySaved
+              ? "。可点击「查看处理进度」查看回复。"
+              : "。浏览器未能保存查询记录，请记下编号联系官网客服。");
+          get("text").value = "";
+        }
         reference = crypto.randomUUID().replaceAll("-", "");
-        get("text").value = "";
-      } catch (e) {
-        if (view.isConnected) get("state").textContent = e.message;
+        secret =
+          crypto.randomUUID().replaceAll("-", "") +
+          crypto.randomUUID().replaceAll("-", "");
+        retryPayload = null;
+      } catch (error) {
+        if (view.isConnected) get("state").textContent = error.message;
       } finally {
         pending = false;
-        get("send").disabled = false;
         draw();
       }
     };
     get("history").onclick = async () => {
+      const history = feedbackHistory().slice(-5).reverse();
+      get("items").replaceChildren();
+      if (!history.length) {
+        get("state").textContent =
+          "这台浏览器暂时没有反馈记录。提交后可在这里查看。";
+        return;
+      }
+      get("history").disabled = true;
       try {
-        const result = await assistantRequest(
-          "feedback/list",
-          {},
-          null,
-          paidBalance(),
-        );
-        if (!view.isConnected) return;
-        get("items").replaceChildren();
-        for (const feedback of result.items) {
-          const item = document.createElement("p");
-          item.style.whiteSpace = "pre-wrap";
-          item.textContent =
+        for (const item of history) {
+          const result = await feedbackRequest("status", item);
+          if (!view.isConnected) break;
+          const entry = document.createElement("article");
+          const states = {
+            open: "已收到，等待处理",
+            processing: "正在处理",
+            resolved: "已回复",
+            closed: "已结束",
+          };
+          entry.textContent =
             "编号 " +
-            feedback.id +
+            item.reference.slice(0, 8).toUpperCase() +
             " · " +
-            feedback.state +
+            (states[result.feedback.state] || "处理中") +
             "\n" +
-            feedback.description +
-            "\n回复：" +
-            (feedback.reply || "等待处理");
-          get("items").append(item);
+            (result.feedback.reply || "收到后我们会尽快排查。");
+          get("items").append(entry);
         }
-      } catch (e) {
-        if (view.isConnected) get("state").textContent = e.message;
+      } catch (error) {
+        if (view.isConnected) get("state").textContent = error.message;
+      } finally {
+        get("history").disabled = false;
       }
     };
     const close = () => {
-      session?.stop();
+      session.stop();
       view.remove();
+      if (previousFocus?.isConnected) previousFocus.focus();
     };
     get("close").onclick = close;
     view.addEventListener("keydown", (event) => {
       if (event.key === "Escape") close();
     });
     root.append(view);
+    get("text").focus();
+    draw();
   }
 
   if (
@@ -20037,7 +20185,47 @@
     }
   }
 
+  function installControlStyles(host) {
+    const root = host.shadowRoot;
+    if (!root || root.querySelector("style[data-kh-controls]")) return;
+    const style = document.createElement("style");
+    style.dataset.khControls = "true";
+    style.textContent = `
+      :host input:is([type="checkbox"],[type="radio"]){appearance:auto!important;width:16px!important;height:16px!important;min-width:16px!important;max-width:16px!important;min-height:16px!important;max-height:16px!important;padding:0!important;margin:0!important;flex:0 0 16px;accent-color:#087864;vertical-align:middle;box-shadow:none!important;cursor:pointer}
+      :host label:has(>input:is([type="checkbox"],[type="radio"])){display:flex!important;align-items:center;gap:8px;min-height:36px;line-height:1.5;cursor:pointer}
+      :host :is(button,select,input,textarea,a[role="button"]){box-sizing:border-box;font-family:inherit;font-size:13px}
+      :host :is(button,a[role="button"]){min-height:36px;border-radius:9px;line-height:1.4}
+      :host :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea){border-radius:8px;padding:8px 10px;border:1px solid #b5c8c0;max-width:100%;color:#163c32;background:#fff}
+      :host textarea{resize:vertical;line-height:1.6}
+      :host :is(button,a,summary,select,input,textarea):focus-visible{outline:3px solid #c08d32;outline-offset:2px}
+      :host .settings{width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:20px;line-height:1.6}
+      :host .settings h2{font-size:19px;margin:0 0 12px}
+      :host .settings :is(p,label){font-size:13px}
+      :host .settings .hint{font-size:12px;color:#557166}
+      :host .settings details{background:#f5f9f7;border:1px solid #d9e6df;border-radius:10px;padding:10px 12px;margin-top:8px}
+      :host .settings details>summary{font-size:13px;cursor:pointer}
+      :host .settings details>label{margin-top:10px}
+      :host .kh-feedback-header{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:8px}
+      :host .kh-feedback-header h2{margin:0}
+      :host #kh-feedback-close{background:transparent;color:#557166;border-color:transparent;font-size:20px;min-width:36px;padding:0}
+      :host #kh-feedback label{margin:10px 0}
+      :host #kh-feedback-send{width:100%;margin-top:12px;font-weight:650;min-height:42px}
+      :host #kh-feedback-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:11px;background:#fff;padding:8px;border-radius:8px}
+      :host #kh-feedback-state{margin:12px 0 0;white-space:pre-wrap}
+      :host #kh-feedback-history{display:block;margin:8px auto 0;background:transparent;color:#087864;border-color:transparent}
+      :host .kh-feedback-tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+      :host #kh-feedback-items article{border-top:1px solid #d9e6df;padding:12px 0;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
+      :host .kh-basic-note{background:#eef6f2;padding:10px 12px;border-radius:10px;color:#315b48}
+      :host #kh-advanced-settings .label-grid{grid-template-columns:1fr}
+      :host .panel-actions #panel-feedback{grid-column:1/-1;background:transparent;border-color:transparent}
+      @media(max-width:420px){:host .settings{padding:16px;inset:auto 16px 16px 16px!important;width:auto!important}:host .settings-nav{top:-16px}:host .label-grid{grid-template-columns:1fr}}
+      @media(prefers-reduced-motion:reduce){:host *{scroll-behavior:auto!important}}
+    `;
+    root.append(style);
+  }
+
   function startAdaptiveDock(host) {
+    installControlStyles(host);
     if (!host.setAttribute) return;
     const selectedRow =
       '.posCatalog_select,.catalog_select,[aria-current="true"],[aria-current="page"]';
@@ -20350,7 +20538,7 @@
             <summary>更多</summary>
             <div class="actions">
               <button id="manual-workbench" type="button" class="secondary">答案工作台</button>
-              <button id="panel-feedback" type="button" class="secondary">反馈与诊断</button>
+              <button id="panel-feedback" type="button" class="secondary">遇到问题</button>
               <button id="panel-agreement" type="button" class="secondary">用户协议</button>
             </div>
           </details>
@@ -20358,6 +20546,12 @@
       </section>`;
     document.documentElement.append(host);
     startAdaptiveDock(host);
+    const extraActions = root.querySelector(".panel-support .actions");
+    for (const id of ["panel-review", "panel-trial", "capture"])
+      extraActions.append(root.querySelector("#" + id));
+    root
+      .querySelector(".panel-actions")
+      .append(root.querySelector("#panel-feedback"));
     const button = root.querySelector("#playback");
     const captureButton = root.querySelector("#capture");
     const answerStyle = document.createElement("style");
@@ -20806,7 +21000,7 @@
                 <option value="on">开启，整卷核对通过后提交（默认）</option>
               </select>
             </label>
-            <label id="quiz-minimum-rate-field">章节测试正确率（百分比）
+            <label id="quiz-minimum-rate-field">答案确认率门槛（百分比）
               <input id="quiz-minimum-rate" type="number" min="1" max="100" step="1" aria-describedby="quiz-submit-policy-hint">
             </label>
             <p id="quiz-submit-policy-hint" class="hint">允许辅助的练习达到确认率门槛且整卷作答有效后提交。确认率指答案能够匹配题目和选项的比例，实际得分以平台批改为准。</p>
@@ -20837,9 +21031,9 @@
       nav.setAttribute("aria-label", "设置分区");
       view.querySelector(".panel-header").after(nav);
       for (const [id, title] of [
-        ["play", "播放与任务"],
-        ["service", "答题与题库"],
-        ["update", "更新与帮助"],
+        ["play", "常用设置"],
+        ["service", "AI 与次数"],
+        ["update", "更新帮助"],
       ]) {
         const section = document.createElement("section");
         section.dataset.section = id;
@@ -20856,6 +21050,32 @@
       sections.update.append(groups[0], groups[5]);
       sections.service.append(groups[1], groups[3], get("settings-review"));
       sections.play.append(groups[2]);
+      const basic = sections.play;
+      const advanced = document.createElement("details");
+      advanced.id = "kh-advanced-settings";
+      const heading = document.createElement("summary");
+      heading.textContent = "高级设置（一般无需修改）";
+      advanced.append(heading);
+      const group = groups[2],
+        primary = group.querySelector(".label-grid");
+      const title = group.querySelector("h3");
+      title.textContent = "播放与自动答题";
+      const basicNote = document.createElement("p");
+      basicNote.className = "kh-basic-note";
+      basicNote.textContent =
+        "默认2倍速、静音；允许辅助的练习自动答题。需要调整任务处理方式时再打开高级设置。";
+      for (const child of [...group.children])
+        if (child !== title && child !== primary) advanced.append(child);
+      group.append(basicNote, advanced);
+      const serviceAdvanced = document.createElement("details");
+      serviceAdvanced.id = "kh-service-advanced";
+      const serviceTitle = document.createElement("summary");
+      serviceTitle.textContent = "服务与题库详情";
+      serviceAdvanced.append(serviceTitle, groups[3], get("settings-review"));
+      sections.service.append(serviceAdvanced);
+      get("diagnostic-export").textContent = "遇到问题，联系我们";
+      get("license-show").textContent = "显示次数码";
+      get("license-clear").textContent = "移除次数码";
       const note = document.createElement("p");
       note.id = "settings-scope-note";
       note.className = "hint";
@@ -20873,6 +21093,7 @@
           [...sections[section].querySelectorAll("input,select")].map((e) => [
             e.id,
             e.value,
+            e.type === "checkbox" ? e.checked : null,
           ]),
         );
       const selectSection = (id) => {
@@ -20887,12 +21108,12 @@
             String(tab.dataset.section === selectedSection),
           );
         get("api-save").hidden = selectedSection !== "play";
-        get("api-save").textContent = "保存播放与任务设置";
+        get("api-save").textContent = "保存设置";
         get("settings-scope-note").textContent =
           selectedSection === "play"
-            ? "倍速、声音与填写间隔按设置来源保存。任务策略与播放范围应用于当前课程。"
+            ? "通常保持默认即可，修改后点击保存。"
             : selectedSection === "service"
-              ? "在这里管理题库、AI 服务和次数余额。"
+              ? "AI 接口由后台配置，你无需填写密钥。"
               : "";
         feedbackIfReady();
       };
@@ -21276,7 +21497,7 @@
       renderStudy();
       baselines.play = snapshot("play");
       const defaults = document.createElement("div");
-      defaults.innerHTML = `<button type="button" id="kh-reset" class="secondary">恢复当前范围默认设置</button>
+      defaults.innerHTML = `<button type="button" id="kh-reset" class="secondary">恢复默认设置</button>
         <div id="kh-reset-confirm" hidden>
           <p>恢复 2 倍速、静音、本页全部音视频和默认填写间隔。允许辅助的练习使用自动答题和提交，确认率门槛为 100%。正在答题时会暂停当前这次操作。</p>
           <button id="kh-reset-yes" type="button">确认恢复</button>

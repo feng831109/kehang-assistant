@@ -1,2 +1,2 @@
-6786ac1abe8002d1f520be2664d4dab2d4e82eebdefba759c1ff8079ab00362b  kehang.user.js
-13dd647b2aded51d3748d7584553c18dd26f289197ae16bf51107a28f02d46f4  kehang.scriptcat.user.js
+6ca557a16654e44b267fd09dbf3a26021a9fb8696c98fe3c0ce3db6ab10af064  kehang.user.js
+6031abc6e55c2d1e87b582003bce439819046cfacaa05265aec1f82346d88292  kehang.scriptcat.user.js
